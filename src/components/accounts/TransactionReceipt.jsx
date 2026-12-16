@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { ReceiptText, ChevronDown, ChevronUp, Link2, Recycle, TicketPercent } from 'lucide-react';
 import { useBudget } from '../../contexts/BudgetContext';
 import { CATEGORY_LABELS } from '../../utils/groceryCategories';
+import { isGroceryPurchase } from '../../utils/receipts';
 import clsx from 'clsx';
 import { useDialog } from '../../contexts/DialogContext';
 
@@ -19,14 +20,21 @@ function withinDays(dateA, dateB, days) {
  * unmatched receipt has the same total and a nearby date — offers to link it.
  * With neither, any unmatched receipt can be picked by hand (e.g. a purchase
  * reimbursed by a rounded transfer days later).
+ *
+ * A grocery purchase without a receipt can also be confirmed as having none
+ * (utils/receipts.js). Saved at once, with undo.
  */
-export default function TransactionReceipt({ transaction }) {
+export default function TransactionReceipt({ transaction, className = 'mb-6' }) {
     const { notify } = useDialog();
-    const { receipts, getReceiptItems, linkReceiptToTransaction } = useBudget();
+    const {
+        receipts, getReceiptItems, linkReceiptToTransaction,
+        allTransactions, allExpenses, budgetItemDefs, updateTransaction,
+    } = useBudget();
     const [expanded, setExpanded] = useState(false);
     const [items, setItems] = useState(null);
     const [linking, setLinking] = useState(false);
     const [picking, setPicking] = useState(false);
+    const [confirming, setConfirming] = useState(false);
 
     const matched = receipts.find(r =>
         r.transactionId === transaction.id || r.id === transaction.receiptId
@@ -74,18 +82,46 @@ export default function TransactionReceipt({ transaction }) {
         }
     };
 
+    // The dialog may hold a snapshot of the row — read the flag from the live one
+    const live = allTransactions.find(t => t.id === transaction.id) || transaction;
+    const setUnavailable = async (value) => {
+        setConfirming(true);
+        try {
+            await updateTransaction(transaction.id, { receiptUnavailable: value });
+        } catch {
+            notify({ message: 'Kunne ikke lagre.', variant: 'error' });
+        } finally {
+            setConfirming(false);
+        }
+    };
+    const unavailableControl = matched ? null : live.receiptUnavailable ? (
+        <p className="text-xs text-gray-500 dark:text-gray-400">
+            Bekreftet uten kvittering ·{' '}
+            <button onClick={() => setUnavailable(false)} disabled={confirming} className="underline hover:no-underline disabled:opacity-50">Angre</button>
+        </p>
+    ) : isGroceryPurchase(live, allExpenses, budgetItemDefs) ? (
+        <button
+            onClick={() => setUnavailable(true)}
+            disabled={confirming}
+            className="w-full px-3 py-2 text-sm font-medium rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-600 disabled:opacity-50"
+        >
+            Har ikke kvittering
+        </button>
+    ) : null;
+
     if (!receipt) {
-        if (manualOptions.length === 0) return null;
+        if (manualOptions.length === 0 && !unavailableControl) return null;
         return (
-            <div className="mb-6">
-                <button
+            <div className={clsx('space-y-2', className)}>
+                {unavailableControl}
+                {manualOptions.length > 0 && <button
                     onClick={() => setPicking(!picking)}
                     className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400 hover:text-amber-700 dark:hover:text-amber-300"
                 >
                     <Link2 className="w-3.5 h-3.5" />
                     Koble til en umatchet kvittering manuelt
                     {picking ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                </button>
+                </button>}
                 {picking && (
                     <ul className="mt-2 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 divide-y divide-amber-200/60 dark:divide-amber-800/60">
                         {manualOptions.map(r => (
@@ -116,7 +152,7 @@ export default function TransactionReceipt({ transaction }) {
 
     return (
         <div className={clsx(
-            "rounded-xl border mb-6 overflow-hidden",
+            "rounded-xl border overflow-hidden", className,
             isSuggestion
                 ? "bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800"
                 : "bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800"
@@ -156,6 +192,7 @@ export default function TransactionReceipt({ transaction }) {
                     <p className="text-xs text-amber-700 dark:text-amber-300 mt-1.5 text-center">
                         Samme beløp, dato {receipt.date} — ikke koblet til noen transaksjon ennå.
                     </p>
+                    {unavailableControl && <div className="mt-2">{unavailableControl}</div>}
                 </div>
             )}
 

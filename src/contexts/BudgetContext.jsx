@@ -420,6 +420,7 @@ export function BudgetProvider({ children }) {
             projectId: prefer('projectId'),
             projectSubcategory: prefer('projectSubcategory'),
             receiptId: prefer('receiptId'),
+            receiptUnavailable: !!(keep.receiptUnavailable || remove.receiptUnavailable),
             isUnnecessary: !!(keep.isUnnecessary || remove.isUnnecessary),
             excludeFromSharedCalc: !!(keep.excludeFromSharedCalc || remove.excludeFromSharedCalc),
             coveredByAccountId: prefer('coveredByAccountId'),
@@ -784,13 +785,15 @@ export function BudgetProvider({ children }) {
                 budgetId: transaction.budgetId || activeBudgetId,
                 status: 'matched'
             });
-            await api.updateDocument('transactions', transaction.id, { receiptId });
+            // A linked receipt settles «har ikke kvittering»
+            const txPatch = { receiptId, receiptUnavailable: false };
+            await api.updateDocument('transactions', transaction.id, txPatch);
             setReceipts(prev => prev.map(r => r.id === receiptId
                 ? { ...r, transactionId: transaction.id, budgetId: transaction.budgetId || activeBudgetId, status: 'matched' }
                 : r
             ));
             setTransactions(prev => prev.map(t => t.id === transaction.id
-                ? { ...t, receiptId }
+                ? { ...t, ...txPatch }
                 : t
             ));
         } catch (error) {

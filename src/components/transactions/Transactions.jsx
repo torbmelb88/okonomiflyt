@@ -4,9 +4,11 @@ import { useBudget } from '../../contexts/BudgetContext';
 import { Download } from 'lucide-react';
 import TransactionsPanel from './TransactionsPanel';
 import MonthStatusCard from './MonthStatusCard';
+import MissingReceiptsModal from './MissingReceiptsModal';
 import { currentMonth } from '../../utils/provisional';
 import { isHandled, reconcileState } from '../../utils/reconciliation';
 import { coverIssues } from '../../utils/coverage';
+import { isMissingReceipt } from '../../utils/receipts';
 import { useDialog } from '../../contexts/DialogContext';
 
 /**
@@ -19,7 +21,7 @@ import { useDialog } from '../../contexts/DialogContext';
  */
 export default function Transactions() {
     const { confirm } = useDialog();
-    const { allTransactions: transactions, accounts, loading, isMonthReconciled, monthStatuses, setMonthReconciled } = useBudget();
+    const { allTransactions: transactions, allExpenses: expenses, budgetItemDefs, receipts, accounts, loading, isMonthReconciled, monthStatuses, setMonthReconciled } = useBudget();
 
     const [selectedMonth, setSelectedMonth] = useState(() => {
         const now = new Date();
@@ -27,6 +29,7 @@ export default function Transactions() {
     });
     const [reconcileNonce, setReconcileNonce] = useState(0);
     const [focusNonce, setFocusNonce] = useState(0);
+    const [showMissingReceipts, setShowMissingReceipts] = useState(false);
     const [savingReconciled, setSavingReconciled] = useState(false);
 
     if (loading) return <div>Laster transaksjoner...</div>;
@@ -51,6 +54,8 @@ export default function Transactions() {
     // reconcile state — such a row may well be «avstemt» as Sparing.
     const coverProblems = coverIssues(transactions, selectedMonth);
     const coverProblemRows = coverProblems.flatMap(g => g.expenses);
+    // Groceries with neither a receipt nor a «har ikke kvittering»
+    const missingReceiptRows = monthTransactions.filter(t => isMissingReceipt(t, { expenses, budgetItemDefs, receipts }));
 
     // «Måneden er avstemt» (monthStatuses, household-wide) is set here, where
     // the work is done: it means every row for the month is handled. Min
@@ -63,10 +68,11 @@ export default function Transactions() {
         if (bookedCount > 0) parts.push(`${n(bookedCount)} er kun bokført (venter på bankmatch)`);
         if (unreconciledCount > 0) parts.push(`${n(unreconciledCount)} er ikke kategorisert`);
         if (coverProblemRows.length > 0) parts.push(`${coverProblemRows.length === 1 ? '1 overføring' : `${coverProblemRows.length} overføringer`} på gjennomreise mangler innbetaling`);
+        if (missingReceiptRows.length > 0) parts.push(`${missingReceiptRows.length === 1 ? '1 dagligvarekjøp' : `${missingReceiptRows.length} dagligvarekjøp`} mangler kvittering`);
         return parts.join(', ').replace(/, ([^,]*)$/, ' og $1');
     };
     const toggleReconciled = async () => {
-        if (!monthReconciled && bookedCount + unreconciledCount + coverProblemRows.length > 0) {
+        if (!monthReconciled && bookedCount + unreconciledCount + coverProblemRows.length + missingReceiptRows.length > 0) {
             if (!await confirm({ title: 'Markere måneden som avstemt likevel?', message: `${pendingLabel()} i ${formatMonth(selectedMonth)}.`, confirmText: 'Marker som avstemt', variant: 'warning' })) return;
         }
         setSavingReconciled(true);
@@ -96,12 +102,14 @@ export default function Transactions() {
                 endsLabel={monthEndLabel(selectedMonth)}
                 unreconciledCount={unreconciledCount}
                 coverProblemCount={coverProblemRows.length}
+                missingReceiptCount={missingReceiptRows.length}
                 bookedCount={bookedCount}
                 monthReconciled={monthReconciled}
                 reconciledAt={reconciledAt}
                 saving={savingReconciled}
                 onReconcileNow={() => setReconcileNonce(n => n + 1)}
                 onFixCover={() => setFocusNonce(n => n + 1)}
+                onCheckReceipts={() => setShowMissingReceipts(true)}
                 onToggleReconciled={toggleReconciled}
             />
 
@@ -114,6 +122,14 @@ export default function Transactions() {
                 focusIds={coverProblemRows.map(t => t.id)}
                 focusNonce={focusNonce}
             />
+
+            {/* Last child: space-y would otherwise put a margin on the overlay */}
+            {showMissingReceipts && (
+                <MissingReceiptsModal
+                    transactionIds={missingReceiptRows.map(t => t.id)}
+                    onClose={() => setShowMissingReceipts(false)}
+                />
+            )}
         </div>
     );
 }

@@ -14,6 +14,7 @@ import MergeTransactionsModal from './MergeTransactionsModal';
 import ConfirmationModal from '../common/ConfirmationModal';
 import { isHandled, reconcileState } from '../../utils/reconciliation';
 import { coverGroups, COVER_STATUS_LABEL } from '../../utils/coverage';
+import { hasReceipt, isMissingReceipt } from '../../utils/receipts';
 import { useDialog } from '../../contexts/DialogContext';
 
 /**
@@ -107,6 +108,7 @@ export default function TransactionsPanel({
         { label: 'Status', filters: [
             { key: 'unreconciled', label: 'Uavstemt', Icon: null, test: (t) => !isHandled(t), hint: 'Ikke knyttet til en budsjettpost ennå — teller ikke i forbruket' },
             { key: 'booked', label: 'Bokført', Icon: null, test: (t) => reconcileState(t) === 'booked', hint: 'Registrert i companion-appen og kategorisert, men bankens kopi har ikke kommet inn ennå' },
+            { key: 'missingReceipt', label: 'Mangler kvittering', Icon: ReceiptText, test: (t) => isMissingReceipt(t, { expenses, budgetItemDefs, receipts }), hint: 'Dagligvarer uten kvittering, der det ikke er bekreftet at den mangler' },
             { key: 'awaitingRefund', label: 'Venter refusjon', Icon: Undo2, test: (t) => !!t.awaitingRefund, hint: 'Kjøp noen skal betale tilbake, der innbetalingen ikke er koblet ennå' },
         ] },
         { label: 'Spesielt', filters: [
@@ -114,7 +116,7 @@ export default function TransactionsPanel({
             { key: 'utlegg', label: 'Utlegg', Icon: null, test: (t) => !!t.paidPrivatelyBy, hint: 'Felles utgifter betalt fra egen konto — trekkes fra det du skal overføre' },
             { key: 'private', label: 'Privat del', Icon: null, test: (t) => !!privatePortionOf(t), hint: 'Felles kjøp der en del av beløpet bare gjelder én av dere — den delen legges på vedkommende i oppgjøret' },
             { key: 'comment', label: 'Kommentar', Icon: MessageSquare, test: (t) => !!t.comment },
-            { key: 'receipt', label: 'Kvittering', Icon: ReceiptText, test: (t) => !!t.receiptId || receipts.some(r => r.transactionId === t.id) },
+            { key: 'receipt', label: 'Kvittering', Icon: ReceiptText, test: (t) => hasReceipt(t, receipts) },
         ] },
     ];
     const extraFilters = filterGroups.flatMap(g => g.filters);
@@ -262,7 +264,7 @@ export default function TransactionsPanel({
     const renderRow = (trans, nested = false) => {
         const linkedExpense = trans.budgetItemId ? expenses.find(e => e.id === trans.budgetItemId) : null;
         const linkedProject = trans.projectId ? projects.find(p => p.id === trans.projectId) : null;
-        const hasReceipt = !!trans.receiptId || receipts.some(r => r.transactionId === trans.id);
+        const receiptLinked = hasReceipt(trans, receipts);
         const refundOriginal = trans.isRefund && trans.refundOfTransactionId ? transactions.find(t => t.id === trans.refundOfTransactionId) : null;
         const refundedAmount = refundedByOriginal.get(trans.id) || 0;
         const splitChildren = trans.refundSplit ? transactions.filter(t => t.refundParentId === trans.id).length : 0;
@@ -354,7 +356,15 @@ export default function TransactionsPanel({
                                     <Undo2 className="w-3 h-3 flex-shrink-0" />{refundedAmount.toLocaleString('no-NO')} kr refundert{refundedAmount > trans.amount ? ' (overrefundert)' : ''}
                                 </span>
                             )}
-                            {hasReceipt && (
+                            {!receiptLinked && trans.receiptUnavailable && (
+                                <span title="Bekreftet at kjøpet ikke har kvittering">Uten kvittering</span>
+                            )}
+                            {isMissingReceipt(trans, { expenses, budgetItemDefs, receipts }) && (
+                                <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400" title="Dagligvarekjøp uten kvittering — koble en, eller bekreft at den mangler">
+                                    <ReceiptText className="w-3 h-3 flex-shrink-0" />Mangler kvittering
+                                </span>
+                            )}
+                            {receiptLinked && (
                                 <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400" title="Kvittering med varelinjer er koblet">
                                     <ReceiptText className="w-3 h-3 flex-shrink-0" />Kvittering
                                 </span>

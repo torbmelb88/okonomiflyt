@@ -15,9 +15,9 @@ import clsx from 'clsx';
  */
 export default function MonthStatusCard({
     monthLabel, isOver, endsLabel,
-    unreconciledCount, coverProblemCount, bookedCount,
+    unreconciledCount, coverProblemCount, missingReceiptCount, bookedCount,
     monthReconciled, reconciledAt, saving,
-    onReconcileNow, onFixCover, onToggleReconciled,
+    onReconcileNow, onFixCover, onCheckReceipts, onToggleReconciled,
 }) {
     const items = [
         {
@@ -35,6 +35,13 @@ export default function MonthStatusCard({
             tone: 'danger',
         },
         {
+            key: 'receipts', done: missingReceiptCount === 0,
+            label: 'Dagligvarer: kvitteringer sjekket',
+            detail: missingReceiptCount > 0 ? `${missingReceiptCount} uten kvittering` : null,
+            action: missingReceiptCount > 0 ? { label: 'Sjekk kvitteringer', onClick: onCheckReceipts, cls: 'bg-amber-600 hover:bg-amber-700' } : null,
+            tone: 'action',
+        },
+        {
             key: 'bank', done: bookedCount === 0,
             label: 'Bekreftet av bank eller kortfaktura',
             detail: bookedCount > 0 ? `${bookedCount} ${bookedCount === 1 ? 'bokført transaksjon venter' : 'bokførte transaksjoner venter'} på bankimport, kortfaktura eller CSV` : null,
@@ -47,7 +54,8 @@ export default function MonthStatusCard({
             tone: 'wait',
         },
     ];
-    const needsAction = unreconciledCount > 0 || coverProblemCount > 0;
+    const affectsNumbers = unreconciledCount > 0 || coverProblemCount > 0;
+    const needsAction = affectsNumbers || missingReceiptCount > 0;
     const waiting = !needsAction && (bookedCount > 0 || !isOver);
     const ready = !needsAction && !waiting;
 
@@ -65,7 +73,9 @@ export default function MonthStatusCard({
         marked: `${monthLabel} er avstemt`,
     }[state];
     const subtitle = {
-        action: `Gjør punktene under, så blir ${monthLabel} riktig i alle oversikter.`,
+        action: affectsNumbers
+            ? `Gjør punktene under, så blir ${monthLabel} riktig i alle oversikter.`
+            : 'Bare kvitteringer gjenstår. De påvirker ikke tallene i oversiktene.',
         waiting: 'Resten er venting. Kortet oppdaterer seg selv når det skjer noe.',
         ready: 'Alle punktene er oppfylt. Marker måneden, så vises Likviditet på Min Oversikt som endelig. Ingenting låses.',
         marked: `Markert${reconciledAt ? ` ${new Date(reconciledAt).toLocaleDateString('no-NO', { day: 'numeric', month: 'long' })}` : ''}. Transaksjonene kan fortsatt endres.`,
