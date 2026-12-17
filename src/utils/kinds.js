@@ -11,8 +11,8 @@
 //                     koblet (refundOfTransactionId) eller ikke («Retur»),
 //                     eller en fordelt forelder (refundSplit)
 // - passthrough     — inntekt som dekker en utgående overføring (gjennomreise,
-//                     utils/coverage.js). Avledet fra utgiftene, så `all` må
-//                     med for å se den.
+//                     utils/coverage.js): merket `coversOutgoing`, eller pekt
+//                     på av en utgift. Det siste krever `all` for å ses.
 // - null            — ikke klassifisert ennå (uavstemt)
 //
 // The kind is what the dialog preselects when a row is reopened, and what
@@ -59,13 +59,13 @@ export const categoryKind = (t) => CATEGORY_KIND[cat(t)] || null;
 /** True when the category is one of the reserved kind spellings. */
 export const isKindCategory = (t) => !!categoryKind(t);
 
-/** Classify one row. `all` is optional; without it 'passthrough' is not detected. */
+/** Classify one row. `all` is optional; without it 'passthrough' is only seen on a row marked as such itself. */
 export function transactionKind(t, all) {
     if (!t) return null;
     if (t.isRefund || t.refundSplit) return KIND.refund;
     const byCategory = categoryKind(t);
     if (byCategory) return byCategory;
-    if (t.type === 'income' && Array.isArray(all) && isCoveringIncome(t, all)) return KIND.passthrough;
+    if (isCoveringIncome(t, all)) return KIND.passthrough;
     if (t.budgetItemId) return KIND.purchase;
     return null;
 }
@@ -111,7 +111,7 @@ export const KIND_HELP = {
     transfer: 'Penger mellom egne kontoer. Holdes helt utenfor forbruk og oppgjør.',
     creditCardBill: 'Betaling av kortregningen: uttaket fra bankkontoen, og innbetalingen som lander på kortet. Kjøpene telles fra kortet, ikke fra disse.',
     refund: 'Innbetaling som er tilbakebetaling av et kjøp (Vipps, retur). Nettes mot kjøpet.',
-    passthrough: 'Innbetaling som går rett videre ut igjen (f.eks. barnetrygd til sparing). Begge sider holdes utenfor oppgjør.',
+    passthrough: 'Innbetaling som går rett videre ut igjen (f.eks. barnetrygd til sparing). Begge sider holdes utenfor oppgjør. Innbetalingen kan lagres før overføringene har gått ut.',
 };
 
 /** The kinds a row of this type can be given, in the order the dialog shows them. */

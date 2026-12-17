@@ -34,8 +34,9 @@ Prosjektet består av tre deler:
 - **Refusjoner og utlegg** – retur/utlegg håndteres eksplisitt i oppgjøret
 - **Penger på gjennomreise** – en overføring som dekkes av en innbetaling
   (f.eks. barnetrygd videre til sparekonto) kobles til innbetalingen og
-  holdes utenfor oppgjøret; mangler koblingen, eller stemmer ikke summene,
-  får du et rødt flagg
+  holdes utenfor oppgjøret. Kommer innbetalingen først, merkes den med en gang
+  og venter på overføringene; går det ut penger som ikke har kommet inn, får du
+  et rødt flagg
 - **Claude-connector (MCP)** – spør Claude om økonomien fra mobilen og
   registrer utlegg i chat, via en remote MCP-server ([mcp-server/](mcp-server/))
 

@@ -6,7 +6,8 @@ import clsx from 'clsx';
  * be marked as reconciled. The colour follows what is LEFT, not what is done:
  *
  *   amber  «Trenger oppfølging»          — something you can do now
- *   blue   «Alt du kan gjøre nå er gjort» — only waiting left (bank copy, month end)
+ *   blue   «Alt du kan gjøre nå er gjort» — only waiting left (bank copy,
+ *                                            gjennomreise money not sent on yet, month end)
  *   green  «Klar til å markeres»          — every point met, the button appears
  *   green  «<Måned> er avstemt»           — marked, with «Angre»
  *
@@ -15,7 +16,7 @@ import clsx from 'clsx';
  */
 export default function MonthStatusCard({
     monthLabel, isOver, endsLabel,
-    unreconciledCount, coverProblemCount, missingReceiptCount, bookedCount,
+    unreconciledCount, coverProblemCount, coverWaitingCount, coverWaitingAmount, missingReceiptCount, bookedCount,
     monthReconciled, reconciledAt, saving,
     onReconcileNow, onFixCover, onCheckReceipts, onToggleReconciled,
 }) {
@@ -28,11 +29,16 @@ export default function MonthStatusCard({
             tone: 'action',
         },
         {
-            key: 'cover', done: coverProblemCount === 0,
-            label: 'Gjennomreise: innbetalinger koblet',
-            detail: coverProblemCount > 0 ? `${coverProblemCount} ${coverProblemCount === 1 ? 'overføring mangler' : 'overføringer mangler'} innbetaling` : null,
-            action: coverProblemCount > 0 ? { label: 'Koble innbetaling', onClick: onFixCover, cls: 'bg-red-600 hover:bg-red-700' } : null,
-            tone: 'danger',
+            key: 'cover', done: coverProblemCount === 0 && coverWaitingCount === 0,
+            label: 'Gjennomreise: inn og ut er koblet',
+            detail: [
+                coverProblemCount > 0 && `${coverProblemCount} ${coverProblemCount === 1 ? 'overføring mangler' : 'overføringer mangler'} innbetaling`,
+                coverWaitingCount > 0 && `${coverWaitingCount} ${coverWaitingCount === 1 ? 'innbetaling venter' : 'innbetalinger venter'} på overføring videre (${coverWaitingAmount.toLocaleString('no-NO')} kr)`,
+            ].filter(Boolean).join(', ') || null,
+            // The red flag first; the waiting ones get the button once it is cleared
+            action: coverProblemCount > 0 ? { label: 'Koble innbetaling', onClick: onFixCover, cls: 'bg-red-600 hover:bg-red-700' }
+                : coverWaitingCount > 0 ? { label: 'Koble overføring', onClick: onFixCover, cls: 'bg-blue-600 hover:bg-blue-700' } : null,
+            tone: coverProblemCount > 0 ? 'danger' : 'wait',
         },
         {
             key: 'receipts', done: missingReceiptCount === 0,
@@ -56,7 +62,7 @@ export default function MonthStatusCard({
     ];
     const affectsNumbers = unreconciledCount > 0 || coverProblemCount > 0;
     const needsAction = affectsNumbers || missingReceiptCount > 0;
-    const waiting = !needsAction && (bookedCount > 0 || !isOver);
+    const waiting = !needsAction && (bookedCount > 0 || coverWaitingCount > 0 || !isOver);
     const ready = !needsAction && !waiting;
 
     const state = monthReconciled ? 'marked' : needsAction ? 'action' : waiting ? 'waiting' : 'ready';

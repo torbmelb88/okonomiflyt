@@ -98,11 +98,13 @@ function privatePortionOf(t) {
 
 // Gjennomreise («dekkes av innbetaling», web: utils/coverage.js): an outgoing
 // transfer funded by an incoming payment. The expense carries
-// coveredByIncoming + coveredByTransactionIds; incomes store nothing. Groups
-// are connected components, checked by sum: 'ok' | 'missing' | 'mismatch'.
+// coveredByIncoming + coveredByTransactionIds; an income marked as pass-through
+// carries coversOutgoing, also before any transfer is linked. Groups are
+// connected components, checked by sum: 'ok' | 'waiting' (in > out, not all
+// sent on yet) | 'missing' (no income linked) | 'mismatch' (out > in).
 const coverLinkIds = (t) => Array.isArray(t?.coveredByTransactionIds) ? t.coveredByTransactionIds : [];
 // Mirrors isCoverNeutral/coveringIncomeIds in utils/coverage.js: a covered
-// expense, or an income some covered expense names, is pass-through money and
+// expense, or an income that is marked or named by one, is pass-through money and
 // stays out of the settlement. `covering` is the Set of income ids referenced
 // by covered expenses — built from ALL covered expenses, not just the month's,
 // since a payment may land the month before the transfer it funds.
@@ -112,15 +114,19 @@ function coveringIncomeIds(coveredExpenses) {
     return ids;
 }
 const isCoverNeutral = (t, covering) =>
-    (t.type === 'expense' && !!t.coveredByIncoming) || (t.type === 'income' && covering.has(t.id));
+    (t.type === 'expense' && !!t.coveredByIncoming) || (t.type === 'income' && (!!t.coversOutgoing || covering.has(t.id)));
 
 function coverIndex(all) {
     const byId = new Map(all.map(t => [t.id, t]));
     const index = new Map();
     const seen = new Set();
     const brief = (t) => ({ id: t.id, date: t.date, name: t.name, amount: t.amount });
-    for (const start of all) {
-        if (start.type !== 'expense' || !start.coveredByIncoming || seen.has(start.id)) continue;
+    const starts = [
+        ...all.filter(t => t.type === 'expense' && t.coveredByIncoming),
+        ...all.filter(t => t.type === 'income' && t.coversOutgoing), // only those with no transfer linked are left by then
+    ];
+    for (const start of starts) {
+        if (seen.has(start.id)) continue;
         const expenses = [], incomes = [];
         const stack = [start];
         seen.add(start.id);
@@ -141,7 +147,7 @@ function coverIndex(all) {
         }
         const out = Math.round(expenses.reduce((a, t) => a + (parseFloat(t.amount) || 0), 0) * 100) / 100;
         const inn = Math.round(incomes.reduce((a, t) => a + (parseFloat(t.amount) || 0), 0) * 100) / 100;
-        const status = incomes.length === 0 ? 'missing' : Math.abs(inn - out) >= 0.01 ? 'mismatch' : 'ok';
+        const status = incomes.length === 0 ? 'missing' : Math.abs(inn - out) < 0.01 ? 'ok' : inn > out ? 'waiting' : 'mismatch';
         const group = { status, in: inn, out, expenses: expenses.map(brief), incomes: incomes.map(brief) };
         for (const t of [...expenses, ...incomes]) index.set(t.id, group);
     }
@@ -340,7 +346,7 @@ function buildServer() {
 
     server.registerTool('list_transactions', {
         title: 'List transactions',
-        description: 'List transactions, filterable by month, budget, account, text search and reconciliation state. Amounts are NOK and always positive; `type` says whether it is income or expense. `reconcileState` is "reconciled" (confirmed against the bank), "booked" (self-reported, categorized, awaiting its bank copy) or "unreconciled" (not categorized). `paidPrivatelyBy` marks utlegg (paid privately on behalf of the shared budget). `privateAmount`/`privateFor` («Privat del») mark the part of a shared purchase that is for one party only ("self" = the budget owner, "partner"): it leaves the split and is charged to that party in full in the settlement, while the row still counts in full against its budget line. `excludeFromSharedCalc` rows are kept out of the settlement split (`excludedBy` says whether the row itself or its project holds it out; `coveredByAccount` names the account that covered it); `awaitingRefund` marks a purchase someone will pay back (expectedRefundAmount, null = all of it); refunds arrive as income rows with `isRefund`. Transactions with a `currency` field are foreign purchases still awaiting the bank\'s NOK amount. `gjennomreise` (pass-through money: a transfer funded by an incoming payment) gives the whole linked group with status ok/missing/mismatch and the in/out sums. `month` is the month the row is COUNTED in (oppgjør, budget, summaries); it normally equals the month of the date, but a bill can deliberately be counted in the month before or after its payment date («Telles i»), so filter and sum by `month`, never by `date`. Sorted newest first.',
+        description: 'List transactions, filterable by month, budget, account, text search and reconciliation state. Amounts are NOK and always positive; `type` says whether it is income or expense. `reconcileState` is "reconciled" (confirmed against the bank), "booked" (self-reported, categorized, awaiting its bank copy) or "unreconciled" (not categorized). `paidPrivatelyBy` marks utlegg (paid privately on behalf of the shared budget). `privateAmount`/`privateFor` («Privat del») mark the part of a shared purchase that is for one party only ("self" = the budget owner, "partner"): it leaves the split and is charged to that party in full in the settlement, while the row still counts in full against its budget line. `excludeFromSharedCalc` rows are kept out of the settlement split (`excludedBy` says whether the row itself or its project holds it out; `coveredByAccount` names the account that covered it); `awaitingRefund` marks a purchase someone will pay back (expectedRefundAmount, null = all of it); refunds arrive as income rows with `isRefund`. Transactions with a `currency` field are foreign purchases still awaiting the bank\'s NOK amount. `gjennomreise` (pass-through money: a transfer funded by an incoming payment) gives the whole linked group with the in/out sums and a status: ok, waiting (money came in that has not all gone out again yet), missing (a transfer with no payment linked) or mismatch (more out than in). `month` is the month the row is COUNTED in (oppgjør, budget, summaries); it normally equals the month of the date, but a bill can deliberately be counted in the month before or after its payment date («Telles i»), so filter and sum by `month`, never by `date`. Sorted newest first.',
         inputSchema: {
             month: z.string().optional().describe('YYYY-MM. Strongly recommended to limit the result.'),
             budgetId: z.string().optional(),

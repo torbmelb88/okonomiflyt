@@ -7,7 +7,7 @@ import MonthStatusCard from './MonthStatusCard';
 import MissingReceiptsModal from './MissingReceiptsModal';
 import { currentMonth } from '../../utils/provisional';
 import { isHandled, reconcileState } from '../../utils/reconciliation';
-import { coverIssues } from '../../utils/coverage';
+import { coverIssues, coverWaiting } from '../../utils/coverage';
 import { isMissingReceipt } from '../../utils/receipts';
 import { useDialog } from '../../contexts/DialogContext';
 
@@ -54,6 +54,11 @@ export default function Transactions() {
     // reconcile state — such a row may well be «avstemt» as Sparing.
     const coverProblems = coverIssues(transactions, selectedMonth);
     const coverProblemRows = coverProblems.flatMap(g => g.expenses);
+    // Not a red flag, just unfinished: gjennomreise money that came in and has
+    // not (all) gone out again yet.
+    const coverWaitingGroups = coverWaiting(transactions, selectedMonth);
+    const coverWaitingRows = coverWaitingGroups.flatMap(g => g.incomes);
+    const coverWaitingAmount = coverWaitingGroups.reduce((s, g) => s + g.diff, 0);
     // Groceries with neither a receipt nor a «har ikke kvittering»
     const missingReceiptRows = monthTransactions.filter(t => isMissingReceipt(t, { expenses, budgetItemDefs, receipts }));
 
@@ -68,11 +73,12 @@ export default function Transactions() {
         if (bookedCount > 0) parts.push(`${n(bookedCount)} er kun bokført (venter på bankmatch)`);
         if (unreconciledCount > 0) parts.push(`${n(unreconciledCount)} er ikke kategorisert`);
         if (coverProblemRows.length > 0) parts.push(`${coverProblemRows.length === 1 ? '1 overføring' : `${coverProblemRows.length} overføringer`} på gjennomreise mangler innbetaling`);
+        if (coverWaitingRows.length > 0) parts.push(`${coverWaitingRows.length === 1 ? '1 innbetaling' : `${coverWaitingRows.length} innbetalinger`} på gjennomreise venter på overføring videre`);
         if (missingReceiptRows.length > 0) parts.push(`${missingReceiptRows.length === 1 ? '1 dagligvarekjøp' : `${missingReceiptRows.length} dagligvarekjøp`} mangler kvittering`);
         return parts.join(', ').replace(/, ([^,]*)$/, ' og $1');
     };
     const toggleReconciled = async () => {
-        if (!monthReconciled && bookedCount + unreconciledCount + coverProblemRows.length + missingReceiptRows.length > 0) {
+        if (!monthReconciled && bookedCount + unreconciledCount + coverProblemRows.length + coverWaitingRows.length + missingReceiptRows.length > 0) {
             if (!await confirm({ title: 'Markere måneden som avstemt likevel?', message: `${pendingLabel()} i ${formatMonth(selectedMonth)}.`, confirmText: 'Marker som avstemt', variant: 'warning' })) return;
         }
         setSavingReconciled(true);
@@ -102,6 +108,8 @@ export default function Transactions() {
                 endsLabel={monthEndLabel(selectedMonth)}
                 unreconciledCount={unreconciledCount}
                 coverProblemCount={coverProblemRows.length}
+                coverWaitingCount={coverWaitingRows.length}
+                coverWaitingAmount={coverWaitingAmount}
                 missingReceiptCount={missingReceiptRows.length}
                 bookedCount={bookedCount}
                 monthReconciled={monthReconciled}
@@ -119,7 +127,7 @@ export default function Transactions() {
                 selectedMonth={selectedMonth}
                 setSelectedMonth={setSelectedMonth}
                 reconcileNonce={reconcileNonce}
-                focusIds={coverProblemRows.map(t => t.id)}
+                focusIds={(coverProblemRows.length > 0 ? coverProblemRows : coverWaitingRows).map(t => t.id)}
                 focusNonce={focusNonce}
             />
 

@@ -3,7 +3,7 @@ import {
     Upload, ArrowDownLeft, ArrowUpRight, Edit2, Trash2, CheckCircle,
     Link2, FolderKanban, ReceiptText, ArrowRight, CreditCard,
     MessageSquare, Smartphone, Landmark, ArrowUpDown, X, Undo2, Merge, FileText,
-    ArrowLeftRight, AlertTriangle, SlidersHorizontal, ChevronDown, ChevronUp, CornerDownRight,
+    ArrowLeftRight, AlertTriangle, SlidersHorizontal, ChevronDown, ChevronUp, CornerDownRight, Clock,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useBudget } from '../../contexts/BudgetContext';
@@ -87,7 +87,7 @@ export default function TransactionsPanel({
 
     // Pass-through money («dekkes av innbetaling», utils/coverage.js): every
     // covered expense and covering income mapped to its group, whose status
-    // drives the green/red badge.
+    // drives the green/blue/red badge.
     const coverGroupById = new Map();
     for (const g of coverGroups(transactions)) {
         for (const t of [...g.expenses, ...g.incomes]) coverGroupById.set(t.id, g);
@@ -336,18 +336,22 @@ export default function TransactionsPanel({
                             )}
                             {coverGroupById.has(trans.id) && (() => {
                                 const g = coverGroupById.get(trans.id);
-                                const ok = g.status === 'ok';
+                                const waiting = g.status === 'waiting';
+                                const Icon = waiting ? Clock : g.status === 'ok' ? ArrowLeftRight : AlertTriangle;
                                 const sums = `Inn ${g.in.toLocaleString('no-NO')} kr, ut ${g.out.toLocaleString('no-NO')} kr.`;
                                 const title = g.status === 'missing'
                                     ? 'Merket som gjennomreise, men ingen innbetaling er koblet. Åpne raden og koble innbetalingen — eller fjern merkingen.'
+                                    : waiting
+                                        ? `Penger på gjennomreise: ${g.diff.toLocaleString('no-NO')} kr har ikke gått videre ut ennå. ${sums} Koble overføringen når den kommer. Holdes utenfor oppgjør imens.`
                                     : g.status === 'mismatch'
                                         ? `Gjennomreise: innbetalingen(e) og overføringen(e) stemmer ikke overens. ${sums}`
                                         : `Penger på gjennomreise — holdes utenfor oppgjør og overføringsberegninger. ${sums}`;
                                 return (
                                     <span className={clsx('inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider',
-                                        ok ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300' : 'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300')} title={title}>
-                                        {ok ? <ArrowLeftRight className="w-3 h-3 flex-shrink-0" /> : <AlertTriangle className="w-3 h-3 flex-shrink-0" />}
-                                        {COVER_STATUS_LABEL[g.status]}
+                                        waiting ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300'
+                                            : g.status === 'ok' ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300' : 'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300')} title={title}>
+                                        <Icon className="w-3 h-3 flex-shrink-0" />
+                                        {COVER_STATUS_LABEL[g.status]}{waiting && g.out > 0 ? ` (${g.diff.toLocaleString('no-NO')} kr igjen)` : ''}
                                     </span>
                                 );
                             })()}

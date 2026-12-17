@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { X, Check, Plus, CreditCard, Edit2, FolderKanban, Sparkles, Wallet, Undo2, ArrowLeftRight, AlertTriangle, ChevronDown, ChevronUp, HelpCircle, Loader2 } from 'lucide-react';
+import { X, Check, Plus, CreditCard, Edit2, FolderKanban, Sparkles, Wallet, Undo2, ArrowLeftRight, AlertTriangle, ChevronDown, ChevronUp, HelpCircle, Loader2, Clock } from 'lucide-react';
 import { useBudget } from '../../contexts/BudgetContext';
 import AddBudgetItemModal from '../budget/AddBudgetItemModal';
 import TransactionReceipt from './TransactionReceipt';
@@ -10,7 +10,7 @@ import { reconcilesOnLink, isHandled, isSelfReported } from '../../utils/reconci
 import { cleanMerchantName, aliasKey } from '../../utils/merchantName';
 import { refundStatus, refundsOf, allocationsValid, allocationComplete, parseAmount } from '../../utils/refunds';
 import RefundAllocationEditor from './RefundAllocationEditor';
-import { isCoveredExpense, isCoveringIncome, coverGroupOf, coveringIncomesOf, expensesCoveredBy, coverLinkIds } from '../../utils/coverage';
+import { isCoveredExpense, isCoveringIncome, isCoverProblem, coverGroups, coverGroupOf, coveringIncomesOf, expensesCoveredBy, coverLinkIds } from '../../utils/coverage';
 import { KIND, KIND_CATEGORY, KIND_EMOJI, KIND_HELP, kindsForType, kindLabelFor, kindHelpFor, transactionKind, isKindCategory, isSalary } from '../../utils/kinds';
 import { findTransferPartner, transferPairHistory, partnerKind, outgoingFirst, PAIR_DAYS } from '../../utils/transferPairs';
 import { isCountedInOtherMonth, dateMonth, addMonths, formatMonthLong, formatMonthShort } from '../../utils/countedMonth';
@@ -22,9 +22,15 @@ const fmtKr = (n) => (Math.round((n || 0) * 100) / 100).toLocaleString('no-NO');
 const daysBetween = (a, b) => Math.abs((new Date(a) - new Date(b)) / 86400000);
 const coverStatusText = (g) => {
     if (g.status === 'missing') return 'Ingen innbetaling koblet';
+    if (g.status === 'waiting') return g.out > 0
+        ? `Inn ${fmtKr(g.in)} kr, ut ${fmtKr(g.out)} kr — venter på at ${fmtKr(g.diff)} kr går videre ut`
+        : `Venter på at ${fmtKr(g.in)} kr går videre ut`;
     if (g.status === 'mismatch') return `Avvik — inn ${fmtKr(g.in)} kr, ut ${fmtKr(g.out)} kr (${g.diff > 0 ? '+' : ''}${fmtKr(g.diff)} kr)`;
     return `Inn ${fmtKr(g.in)} kr = ut ${fmtKr(g.out)} kr`;
 };
+const coverIcon = (g) => g.status === 'ok' ? <ArrowLeftRight className="w-3.5 h-3.5" />
+    : g.status === 'waiting' ? <Clock className="w-3.5 h-3.5 text-blue-500" />
+    : <AlertTriangle className="w-3.5 h-3.5 text-red-600" />;
 
 const inputCls = "text-sm px-2 py-1 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 focus:ring-2 focus:ring-blue-400 outline-none";
 const searchCls = "w-full text-sm px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white outline-none focus:ring-2 focus:ring-blue-400";
@@ -349,12 +355,18 @@ export default function ReconcileTransactionsModal({ isOpen, onClose, transactio
         (a.accountId === t.accountId ? 0 : 1) - (b.accountId === t.accountId ? 0 : 1) ||
         daysBetween(a.date, t.date) - daysBetween(b.date, t.date) ||
         Math.abs(a.amount - targetAmount) - Math.abs(b.amount - targetAmount);
+    // Payments marked as gjennomreise that still have money to send on: the
+    // likeliest cover for a transfer, so they go first whatever their amount.
+    const waitingLeft = new Map(isExpense && coveredByIncoming && coverMode
+        ? coverGroups(allTransactions).filter(g => g.status === 'waiting').flatMap(g => g.incomes.map(i => [i.id, g.diff]))
+        : []);
+    const rankIncome = rankNear(liveTx, coverRemaining || liveTx.amount);
     const matchesSearch = (t) => !coverSearch || t.name.toLowerCase().includes(coverSearch.toLowerCase());
     const coverIncomeCandidates = isExpense && coveredByIncoming && coverMode
         ? allTransactions
             .filter(t => t.type === 'income' && !t.isRefund && !t.refundSplit && !isSalary(t) && !coverIncomeIdsAfter.includes(t.id))
             .filter(matchesSearch)
-            .sort(rankNear(liveTx, coverRemaining || liveTx.amount))
+            .sort((a, b) => (waitingLeft.has(a.id) ? 0 : 1) - (waitingLeft.has(b.id) ? 0 : 1) || rankIncome(a, b))
             .slice(0, 30)
         : [];
     const coverExpenseCandidates = isIncome && kind === KIND.passthrough && coverMode
@@ -364,6 +376,16 @@ export default function ReconcileTransactionsModal({ isOpen, onClose, transactio
             .sort(rankNear(liveTx, coverMissingOut || liveTx.amount))
             .slice(0, 30)
         : [];
+    // Income side: the group as it will be after «Lagre», so the dialog can
+    // say how much is still waiting to go out (nothing linked yet is fine).
+    const coverGroupAfter = isIncome && kind === KIND.passthrough
+        ? coverGroupOf(liveTx, allTransactions.map(t =>
+            t.id === liveTx.id ? { ...t, coversOutgoing: true }
+            : coverAdd.includes(t.id) ? { ...t, coveredByIncoming: true, coveredByTransactionIds: [...coverLinkIds(t), liveTx.id] }
+            : coverRemove.includes(t.id) ? { ...t, coveredByTransactionIds: coverLinkIds(t).filter(id => id !== liveTx.id) }
+            : t))
+        : null;
+    const leavesPassthrough = isIncome && storedKind === KIND.passthrough && !!kind && kind !== KIND.passthrough;
     const stageCoverAdd = (id) => {
         if (coverRemove.includes(id)) setCoverRemove(coverRemove.filter(x => x !== id));
         else if (!coverAdd.includes(id)) setCoverAdd([...coverAdd, id]);
@@ -380,8 +402,7 @@ export default function ReconcileTransactionsModal({ isOpen, onClose, transactio
     const canSave = !saving && !!tempDate && !!kind && privateOk && (
         kind === KIND.purchase ? !!(selectedBudgetItemId && selectedBudgetId) :
         kind === KIND.refund ? (existingRefundLink || allocationsOk || refundUnlinked) :
-        kind === KIND.passthrough ? coverExpensesAfter.length > 0 :
-        true
+        true // gjennomreise too: the transfers may not have gone out yet
     );
     const summaryParts = (() => {
         const parts = [];
@@ -397,7 +418,9 @@ export default function ReconcileTransactionsModal({ isOpen, onClose, transactio
             else if (refundUnlinked) parts.push('Refusjon uten kobling til kjøp');
             else parts.push('Refusjon → velg kjøpet');
         } else if (kind === KIND.passthrough) {
-            parts.push(coverExpensesAfter.length > 0 ? `Gjennomreise → dekker ${coverExpensesAfter.length === 1 ? coverExpensesAfter[0].name : `${coverExpensesAfter.length} overføringer`}` : 'Gjennomreise → velg overføringen');
+            parts.push(coverExpensesAfter.length > 0 ? `Gjennomreise → dekker ${coverExpensesAfter.length === 1 ? coverExpensesAfter[0].name : `${coverExpensesAfter.length} overføringer`}` : 'Gjennomreise');
+            if (coverGroupAfter?.status === 'waiting') parts.push(`venter på at ${fmtKr(coverGroupAfter.diff)} kr går videre ut`);
+            if (coverGroupAfter?.status === 'mismatch') parts.push(`${fmtKr(-coverGroupAfter.diff)} kr mer ut enn inn`);
         } else {
             parts.push(kindLabelFor(kind, currentTransaction.type));
         }
@@ -412,6 +435,7 @@ export default function ReconcileTransactionsModal({ isOpen, onClose, transactio
             if (isExpense && selectedIncomingId && allocationsOk) parts.push(`kobler ${allocIncome.name}`);
         }
         if (isExpense && coveredByIncoming) parts.push(`gjennomreise${coverIncomeIdsAfter.length === 0 ? ' (innbetaling mangler)' : coverAdd.length ? ` (+${coverAdd.length} innbetaling)` : ''}`);
+        if (leavesPassthrough && coverExpensesStored.length > 0) parts.push(`koblingen til ${coverExpensesStored.length === 1 ? coverExpensesStored[0].name : `${coverExpensesStored.length} overføringer`} fjernes`);
         if (savesMirror) parts.push(`motposten på ${accountName(pair.accountId)} settes til ${kindLabelFor(partnerKind(kind), 'income').toLowerCase()}`);
         if (tempDate && tempDate !== currentTransaction.date) parts.push(`dato ${tempDate}`);
         if (currency) parts.push(`beløp i ${currency}`);
@@ -468,6 +492,9 @@ export default function ReconcileTransactionsModal({ isOpen, onClose, transactio
             // Leaving a reserved category behind (a row that was «Lønn» and
             // becomes a purchase) would keep counting it as salary.
             const clearKindCategory = isKindCategory(tx) ? { category: null } : {};
+            // The same goes for a payment that no longer is gjennomreise: drop
+            // the mark and the links first, the new kind is written below.
+            if (isIncome && storedKind === KIND.passthrough && k !== KIND.passthrough) await setIncomeCover(tx.id, false);
 
             if (purchase) {
                 const defId = overrides.defId ?? selectedBudgetItemId;
@@ -500,7 +527,7 @@ export default function ReconcileTransactionsModal({ isOpen, onClose, transactio
                 }
             } else if (k === KIND.passthrough) {
                 await updateTransaction(tx.id, { ...common, ...clearKindCategory, isRefund: false, refundOfTransactionId: null, budgetItemId: null });
-                if (coverAdd.length || coverRemove.length) await setIncomeCover(tx.id, { add: coverAdd, remove: coverRemove });
+                await setIncomeCover(tx.id, true, { add: coverAdd, remove: coverRemove });
             } else {
                 await updateTransaction(tx.id, {
                     ...common,
@@ -945,9 +972,9 @@ export default function ReconcileTransactionsModal({ isOpen, onClose, transactio
                             )}
 
                             {kind === KIND.passthrough && (
-                                <div className={clsx("border rounded-xl p-3 space-y-2", coverGroup && coverGroup.status !== 'ok' && coverAdd.length === 0 ? "border-red-300 dark:border-red-800 bg-red-50/60 dark:bg-red-900/10" : "border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-900/10")}>
-                                    <p className="text-xs text-gray-600 dark:text-gray-400">Velg overføringen, eller overføringene, denne innbetalingen finansierer. Begge sider holdes utenfor oppgjør og overføringsberegninger.</p>
-                                    {coverGroup && <p className="text-xs font-medium text-gray-700 dark:text-gray-300 flex items-center gap-1.5">{coverGroup.status === 'ok' ? <ArrowLeftRight className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5 text-red-600" />}I dag: {coverStatusText(coverGroup)}</p>}
+                                <div className={clsx("border rounded-xl p-3 space-y-2", isCoverProblem(coverGroup) && coverAdd.length === 0 ? "border-red-300 dark:border-red-800 bg-red-50/60 dark:bg-red-900/10" : "border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-900/10")}>
+                                    <p className="text-xs text-gray-600 dark:text-gray-400">Velg overføringen, eller overføringene, denne innbetalingen finansierer. Har de ikke gått ut ennå, kan du lagre nå og koble dem senere. Begge sider holdes utenfor oppgjør og overføringsberegninger.</p>
+                                    {coverGroup && <p className="text-xs font-medium text-gray-700 dark:text-gray-300 flex items-center gap-1.5">{coverIcon(coverGroup)}I dag: {coverStatusText(coverGroup)}</p>}
                                     {coverExpensesAfter.map(r => (
                                         <div key={r.id} className="flex items-center justify-between gap-2 text-sm bg-white dark:bg-gray-800 rounded-lg px-3 py-1.5 border border-gray-100 dark:border-gray-700">
                                             <span className="min-w-0">
@@ -1165,8 +1192,8 @@ export default function ReconcileTransactionsModal({ isOpen, onClose, transactio
                                                 </span>
                                             </label>
                                             {coveredByIncoming && (
-                                                <div className={clsx("ml-6 border rounded-xl p-3 space-y-2", coverGroup && coverGroup.status !== 'ok' && coverAdd.length === 0 ? "border-red-300 dark:border-red-800 bg-red-50/60 dark:bg-red-900/10" : "border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-900/10")}>
-                                                    {coverGroup && <p className="text-xs font-medium text-gray-700 dark:text-gray-300 flex items-center gap-1.5">{coverGroup.status === 'ok' ? <ArrowLeftRight className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5 text-red-600" />}I dag: {coverStatusText(coverGroup)}</p>}
+                                                <div className={clsx("ml-6 border rounded-xl p-3 space-y-2", isCoverProblem(coverGroup) && coverAdd.length === 0 ? "border-red-300 dark:border-red-800 bg-red-50/60 dark:bg-red-900/10" : "border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-900/10")}>
+                                                    {coverGroup && <p className="text-xs font-medium text-gray-700 dark:text-gray-300 flex items-center gap-1.5">{coverIcon(coverGroup)}I dag: {coverStatusText(coverGroup)}</p>}
                                                     {[...coverIncomesStored.filter(r => !coverRemove.includes(r.id)), ...coverAdd.map(id => allTransactions.find(t => t.id === id)).filter(Boolean)].map(r => (
                                                         <div key={r.id} className="flex items-center justify-between gap-2 text-sm bg-white dark:bg-gray-800 rounded-lg px-3 py-1.5 border border-gray-100 dark:border-gray-700">
                                                             <span className="min-w-0">
@@ -1194,7 +1221,7 @@ export default function ReconcileTransactionsModal({ isOpen, onClose, transactio
                                                                     <button key={t.id} onClick={() => stageCoverAdd(t.id)} className="w-full text-left px-3 py-2 flex items-center justify-between gap-2 text-sm transition-colors hover:bg-emerald-50 dark:hover:bg-emerald-900/20">
                                                                         <span className="min-w-0">
                                                                             <span className="block font-medium text-gray-900 dark:text-gray-100 truncate">{displayName(t)}</span>
-                                                                            <span className="block text-xs text-gray-500 dark:text-gray-400">{t.date}{accountName(t.accountId) ? ` • ${accountName(t.accountId)}` : ''}{isCoveringIncome(t, allTransactions) ? ' • dekker allerede en annen overføring' : isHandled(t) ? ` • ${t.category || 'kategorisert'}` : ' • uavstemt'}</span>
+                                                                            <span className="block text-xs text-gray-500 dark:text-gray-400">{t.date}{accountName(t.accountId) ? ` • ${accountName(t.accountId)}` : ''}{waitingLeft.has(t.id) ? ` • gjennomreise, ${fmtKr(waitingLeft.get(t.id))} kr venter på overføring` : isCoveringIncome(t, allTransactions) ? ' • dekker allerede en annen overføring' : isHandled(t) ? ` • ${t.category || 'kategorisert'}` : ' • uavstemt'}</span>
                                                                         </span>
                                                                         <span className="font-semibold text-green-600 dark:text-green-400 whitespace-nowrap">+{fmtKr(t.amount)} kr</span>
                                                                     </button>

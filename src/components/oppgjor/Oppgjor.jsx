@@ -7,7 +7,7 @@ import InfoTip from '../common/InfoTip';
 import { totalBufferContributionPerParty } from '../../utils/bufferPlan';
 import { reconcileState } from '../../utils/reconciliation';
 import { coveredByAccountOf, computeSplit, readRoundingMode } from '../../utils/settlement';
-import { coverIssues } from '../../utils/coverage';
+import { coverIssues, coverWaiting } from '../../utils/coverage';
 import { addMonths, basisLabel, formatMonthLong, settlementBasisMonth, settlementHeaderLabel } from '../../utils/countedMonth';
 
 /**
@@ -66,7 +66,9 @@ export default function Oppgjor() {
     // Transfers on gjennomreise whose payment is missing or doesn't add up.
     const coverProblems = useMemo(() => coverIssues(allTransactions, basisMonth), [allTransactions, basisMonth]);
     const coverProblemCount = coverProblems.reduce((s, g) => s + g.expenses.length, 0);
-    const pendingCount = pending.booked + pending.unreconciled + coverProblemCount;
+    // …and payments on gjennomreise that have not (all) gone out again yet.
+    const coverWaitingCount = useMemo(() => coverWaiting(allTransactions, basisMonth).reduce((s, g) => s + g.incomes.length, 0), [allTransactions, basisMonth]);
+    const pendingCount = pending.booked + pending.unreconciled + coverProblemCount + coverWaitingCount;
 
     const coveredFromList = useMemo(() => {
         const byAcc = {};

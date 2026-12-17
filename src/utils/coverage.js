@@ -8,15 +8,21 @@
 // linked income is a red flag, and so is a group whose amounts don't add up.
 //
 // Model: the expense carries `coveredByIncoming: true` and
-// `coveredByTransactionIds: [incomeId, …]`. The income side stores nothing —
-// which incomes are "covering" is derived from the expenses. Links are
-// many-to-many (one barnetrygd covers two transfers; a transfer may be
+// `coveredByTransactionIds: [incomeId, …]`. The links live there only. They
+// are many-to-many (one barnetrygd covers two transfers; a transfer may be
 // covered by two payments), so the amount check runs per connected group.
+// The income carries `coversOutgoing: true` when the user has said it is
+// pass-through money — possible before the transfers have left the account,
+// when there is nothing to link yet. Such a payment is neutral from the
+// start, and its group is 'waiting' until all of it has gone out again.
 // An income auto-reconciled by a link gets `reconciledByCover: true` so an
 // unlink can put it back to «uavstemt» without touching rows the user
-// reconciled themselves.
+// reconciled themselves (a marked income stays marked, and waits again).
 
 export const isCoveredExpense = (t) => t?.type === 'expense' && !!t.coveredByIncoming;
+
+/** An income the user has marked as pass-through, linked to a transfer or not. */
+export const isMarkedCoverIncome = (t) => t?.type === 'income' && !!t.coversOutgoing;
 
 export const coverLinkIds = (t) => Array.isArray(t?.coveredByTransactionIds) ? t.coveredByTransactionIds : [];
 
@@ -29,7 +35,8 @@ export function coveringIncomeIds(all) {
     return ids;
 }
 
-export const isCoveringIncome = (t, all) => t?.type === 'income' && coveringIncomeIds(all).has(t.id);
+/** Pass-through income: marked as such, or named by a covered expense. */
+export const isCoveringIncome = (t, all) => isMarkedCoverIncome(t) || (t?.type === 'income' && coveringIncomeIds(all).has(t.id));
 
 /** Expenses that name this income as (part of) their cover. */
 export const expensesCoveredBy = (income, all) =>
@@ -45,15 +52,21 @@ const round2 = (n) => Math.round(n * 100) / 100;
 
 /**
  * Connected groups of covered expenses and their incomes, each with the sums
- * and a status: 'ok' | 'missing' (no income linked) | 'mismatch' (in ≠ out).
+ * and a status:
+ *   'ok'       — in = out
+ *   'waiting'  — money came in that has not (all) gone out again yet
+ *   'missing'  — a transfer with no income linked
+ *   'mismatch' — more went out than came in
  */
 export function coverGroups(all) {
     const list = Array.isArray(all) ? all : [];
     const byId = new Map(list.map(t => [t.id, t]));
     const seen = new Set();
     const groups = [];
-    for (const start of list) {
-        if (!isCoveredExpense(start) || seen.has(start.id)) continue;
+    // Expenses first: a marked income reached through one of them is already
+    // seen, so only those with no transfer linked start a group of their own.
+    for (const start of [...list.filter(isCoveredExpense), ...list.filter(isMarkedCoverIncome)]) {
+        if (seen.has(start.id)) continue;
         const expenses = [], incomes = [];
         const stack = [start];
         seen.add(start.id);
@@ -74,7 +87,7 @@ export function coverGroups(all) {
         }
         const out = round2(expenses.reduce((s, t) => s + (parseFloat(t.amount) || 0), 0));
         const inn = round2(incomes.reduce((s, t) => s + (parseFloat(t.amount) || 0), 0));
-        const status = incomes.length === 0 ? 'missing' : Math.abs(inn - out) >= 0.01 ? 'mismatch' : 'ok';
+        const status = incomes.length === 0 ? 'missing' : Math.abs(inn - out) < 0.01 ? 'ok' : inn > out ? 'waiting' : 'mismatch';
         groups.push({ expenses, incomes, out, in: inn, diff: round2(inn - out), status });
     }
     return groups;
@@ -89,23 +102,35 @@ export function coverGroupOf(t, all) {
 // «Gjennomreise» is the one word for this concept everywhere in the UI.
 export const COVER_STATUS_LABEL = {
     ok: 'Gjennomreise',
+    waiting: 'Gjennomreise · venter på overføring',
     missing: 'Gjennomreise · innbetaling mangler',
     mismatch: 'Gjennomreise · summene stemmer ikke',
 };
 
+/** True for the red statuses: money went out without (enough) money coming in. */
+export const isCoverProblem = (g) => g?.status === 'missing' || g?.status === 'mismatch';
+
 /**
- * Groups that are not in order and touch the month (by the expenses' month —
- * the outgoing transfer is what gets verified, and the payment may have
- * landed late the month before).
+ * Groups with a red flag that touch the month (by the expenses' month — the
+ * outgoing transfer is what gets verified, and the payment may have landed
+ * late the month before).
  */
 export const coverIssues = (all, month) =>
-    coverGroups(all).filter(g => g.status !== 'ok' && g.expenses.some(e => e.month === month));
+    coverGroups(all).filter(g => isCoverProblem(g) && g.expenses.some(e => e.month === month));
+
+/**
+ * Groups where money is still waiting to go out, by the month of either side:
+ * the payment's own, and that of a transfer that has taken part of it.
+ */
+export const coverWaiting = (all, month) =>
+    coverGroups(all).filter(g => g.status === 'waiting' && [...g.incomes, ...g.expenses].some(t => t.month === month));
 
 /**
  * True when the row is pass-through money and must stay out of every
- * settlement/transfer sum: a covered expense, or an income that covers one.
+ * settlement/transfer sum: a covered expense, or an income that covers one
+ * (or is marked to, and waits for the transfer).
  * `covering` is the Set from coveringIncomeIds(all), precomputed by callers
  * that loop over many rows.
  */
 export const isCoverNeutral = (t, covering) =>
-    isCoveredExpense(t) || (t?.type === 'income' && !!covering?.has(t.id));
+    isCoveredExpense(t) || isMarkedCoverIncome(t) || (t?.type === 'income' && !!covering?.has(t.id));

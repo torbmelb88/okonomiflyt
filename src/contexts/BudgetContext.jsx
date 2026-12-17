@@ -437,6 +437,7 @@ export function BudgetProvider({ children }) {
             // Pass-through links survive the merge from either side
             coveredByIncoming: !!(keep.coveredByIncoming || remove.coveredByIncoming),
             coveredByTransactionIds: [...new Set([...coverLinkIds(keep), ...coverLinkIds(remove)])],
+            coversOutgoing: !!(keep.coversOutgoing || remove.coversOutgoing),
             reconciledByCover: !!(keep.reconciledByCover || remove.reconciledByCover),
             // The pair was matched against the bank, so the survivor carries
             // the bank-side identity (externalId/source) even when the kept
@@ -611,9 +612,10 @@ export function BudgetProvider({ children }) {
     };
 
     // An income that stops covering anything goes back to «uavstemt» — but
-    // only if it was this link that reconciled it in the first place.
+    // only if it was this link that reconciled it in the first place. One the
+    // user has marked as gjennomreise stays marked and waits for a transfer.
     const releaseIncomePatch = (income, expensesAfter) => {
-        if (!income?.reconciledByCover) return null;
+        if (!income?.reconciledByCover || income.coversOutgoing) return null;
         const stillCovering = expensesAfter.some(e => isCoveredExpense(e) && coverLinkIds(e).includes(income.id));
         return stillCovering ? null : { reconciled: false, reconciledByCover: null };
     };
@@ -684,12 +686,19 @@ export function BudgetProvider({ children }) {
         await applyPatches(patches);
     };
 
-    // The income side of the same thing: which expenses this payment covers,
-    // added and removed together.
-    const setIncomeCover = async (incomeId, { add = [], remove = [] }) => {
+    // The income side of the same thing: the mark, and which expenses this
+    // payment covers, added and removed together. The mark alone is enough to
+    // reconcile the row — the transfers may not have left the account yet.
+    // Turning it off drops every link; the caller decides what the row is
+    // instead, and writes `reconciled` with that.
+    const setIncomeCover = async (incomeId, flag, { add = [], remove = [] } = {}) => {
         const income = txRef.current.find(t => t.id === incomeId);
         if (!income || income.type !== 'income') throw new Error('Fant ikke innbetalingen');
         const patches = {};
+        if (!flag) {
+            add = [];
+            remove = txRef.current.filter(t => coverLinkIds(t).includes(incomeId)).map(t => t.id);
+        }
         for (const expenseId of add) {
             const expense = txRef.current.find(t => t.id === expenseId);
             if (!expense || expense.type === 'income') throw new Error('Gjennomreise går fra en innbetaling til en utbetaling');
@@ -701,13 +710,11 @@ export function BudgetProvider({ children }) {
             if (!expense) continue;
             patches[expenseId] = { coveredByTransactionIds: coverLinkIds(expense).filter(id => id !== incomeId) };
         }
-        const expensesAfter = txRef.current.map(t => patches[t.id] ? { ...t, ...patches[t.id] } : t);
-        const stillCovering = expensesAfter.some(e => isCoveredExpense(e) && coverLinkIds(e).includes(incomeId));
-        if (stillCovering) {
-            if (!income.reconciled && reconcilesOnLink(income)) patches[incomeId] = { reconciled: true, reconciledByCover: true };
-        } else if (income.reconciledByCover) {
-            patches[incomeId] = { reconciled: false, reconciledByCover: null };
-        }
+        patches[incomeId] = {
+            coversOutgoing: !!flag,
+            reconciledByCover: null,
+            ...(flag && !income.reconciled && reconcilesOnLink(income) ? { reconciled: true } : {}),
+        };
         await applyPatches(patches);
     };
 
